@@ -1,12 +1,12 @@
 # My-Network-Adaptor-Settings
-Enforces IPv4 + IPv6 only, Cloudflare DoH only, disables NetBIOS
+Enforces IPv4 + IPv6 only, Cloudflare DoH only, disables NetBIOS, adaptor properties
 
 ##### This is my network adaptor settings, the script will find and set them for you. (run in PowerShell)
 ##### Network & internet > Ethernet/Wi-Fi will say (Unencrypted) its not, thats just UI. (change it if you want does not do anything but change the UI text)
-##### powershell needs internet connectivity
+##### powershell needs internet connectivity for optional tests
 
-```python
-# Enforces IPv4 + IPv6, Cloudflare DoH, disables NetBIOS
+```powershell
+# Enforces IPv4 + IPv6 bindings only, Cloudflare DoH, disables NetBIOS, and restarts adapters
 Remove-DnsClientDohServerAddress -ServerAddress 8.8.8.8 -ErrorAction SilentlyContinue
 Remove-DnsClientDohServerAddress -ServerAddress 8.8.4.4 -ErrorAction SilentlyContinue
 Remove-DnsClientDohServerAddress -ServerAddress 2001:4860:4860::8888 -ErrorAction SilentlyContinue
@@ -19,13 +19,16 @@ Remove-DnsClientDohServerAddress -ServerAddress 2620:fe::9 -ErrorAction Silently
 $adapters = Get-NetAdapter |
     Where-Object { $_.Status -eq "Up" -and $_.HardwareInterface -eq $true } |
     Where-Object { $_.InterfaceDescription -match "Wi-Fi|Ethernet" }
+
 foreach ($adapter in $adapters) {
     Write-Host "Configuring adapter:" $adapter.Name -ForegroundColor Cyan
 
-    # Ensure TCP/IP binding is enabled
-    Enable-NetAdapterBinding -Name $adapter.Name -ComponentID "ms_tcpip" -ErrorAction SilentlyContinue
-    # Ensure IPv6 binding is enabled
-    Enable-NetAdapterBinding -Name $adapter.Name -ComponentID "ms_tcpip6" -ErrorAction SilentlyContinue
+    # Leave ONLY TCP/IPv4 and TCP/IPv6 checked
+    Get-NetAdapterBinding -Name $adapter.Name | ForEach-Object {
+        $ShouldEnable = $_.ComponentID -in @("ms_tcpip", "ms_tcpip6")
+        Set-NetAdapterBinding -Name $adapter.Name -ComponentID $_.ComponentID -Enabled $ShouldEnable -ErrorAction SilentlyContinue
+    }
+
     # Set both IPv4 and IPv6 DNS servers
     Set-DnsClientServerAddress -InterfaceAlias $adapter.Name -ServerAddresses `
         1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001
@@ -37,6 +40,7 @@ foreach ($adapter in $adapters) {
             -AllowFallbackToUdp:$false -ErrorAction SilentlyContinue
         Set-DnsClientDohServerAddress -ServerAddress $dns -AutoUpgrade $true -ErrorAction SilentlyContinue
     }
+
     # Disable NetBIOS (modern CIM version)
     $nicConfig = Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($adapter.ifIndex)"
     if ($nicConfig) {
@@ -50,18 +54,18 @@ Get-DnsClientDohServerAddress
 Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter "IPEnabled=TRUE" |
     Select-Object Description, TcpipNetbiosOptions
 
-# Restart all active Wi-Fi/Ethernet adapters and show ipconfig /all
-$adapters = Get-NetAdapter |
-    Where-Object { $_.Status -eq "Up" -and $_.HardwareInterface -eq $true } |
-    Where-Object { $_.InterfaceDescription -match "Wi-Fi|Ethernet" }
+# Restart all active Wi-Fi/Ethernet adapters
 foreach ($adapter in $adapters) {
     Write-Host "Restarting adapter:" $adapter.Name -ForegroundColor Yellow
     Restart-NetAdapter -Name $adapter.Name -Confirm:$false
 }
 
-# Give adapters time to reinitialize
+Write-Host "`nWaiting 20 seconds for adapters to reinitialize..." -ForegroundColor Cyan
 Start-Sleep -Seconds 20
+Write-Host "Done. You can now run the test script." -ForegroundColor Green
+```
 
+```powershell
 # IPv4 tests
 Resolve-DnsName example.com -Server 1.1.1.1 -ErrorAction Continue
 Invoke-RestMethod -Uri "https://api64.ipify.org?format=json" -ErrorAction Continue
